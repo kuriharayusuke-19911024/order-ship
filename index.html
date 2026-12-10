@@ -264,9 +264,6 @@ a{color:var(--kuri-2)}
       <div class="f"><label>対象月（発送日で絞り込み）</label><div style="display:flex;gap:8px;align-items:center"><input type="month" id="invMonth" style="flex:1"><label style="display:flex;align-items:center;gap:4px;font-size:13.5px;white-space:nowrap"><input type="checkbox" id="invAll">全期間</label></div></div>
       <div class="f"><div style="font-size:13.5px;color:var(--sub)">選んだ月に発送した「発送済」で未請求の注文を、注文元ごとにまとめて1枚の請求書にします（発送日・納期が未入力の注文はどの月でも表示）。作成後は「請求済」になります。</div></div>
       <div id="invList"></div>
-      <h3 style="margin:18px 0 6px;font-size:15px">🧾 請求書の控え（発行済）</h3>
-      <div style="font-size:12.5px;color:var(--sub);margin-bottom:6px">PDFを開く／どう送ったかを記録できます。メール下書きは月初の自動処理で作られます。</div>
-      <div id="invLog">読み込み中…</div>
     </div>
   </div>
 </div>
@@ -322,16 +319,6 @@ const isTodayShip = o=>o.status==='発送依頼' && (!o.due || o.due<=today());
 const isSoon = o=>(o.status==='受注'||o.status==='発送依頼') && o.due && o.due>today() && o.due<=addDays(2);
 const isNoTrack = o=>o.status==='発送済' && !o.tracking && (o.shipDate||'')>=addDays(-7);
 // 要確認：LINEから自動登録されてまだ確認していない／送料・単価が未入力（入金済を除く）
-const hm=t=>t?new Date(t).toLocaleString('ja-JP',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'}):'';
-// LINEの送信・確認の状態（カード・詳細用）
-function lineStatus(o){
-  const log=o.lineLog||[]; const n=[...log].reverse().find(l=>l.kind==='notify'); const parts=[];
-  if(n) parts.push(n.ok?`📨 ${esc(n.to||'')}へLINE ${hm(n.at)} ✓`:`📨 LINE送れず ${hm(n.at)}${n.note?'（'+esc(n.note)+'）':''}`);
-  if(o.ackAt) parts.push(`<b style="color:var(--s3)">👀 ${esc(o.assignee||'')} 確認 ${hm(o.ackAt)}</b>`);
-  else if(n && n.ok && o.status==='発送依頼') parts.push(`<span style="color:#d9480f">未確認（「了解」待ち）</span>`);
-  const sh=[...log].reverse().find(l=>l.kind==='shipped'); if(sh) parts.push(`✅ ${esc(sh.by||'')} 発送報告 ${hm(sh.at)}`);
-  return parts.join('　');
-}
 function needsCheck(o){ if(o.deleted||o.status==='入金済') return false; if(o.viaLine && !o.checked) return true; const its=(o.items||[]).filter(i=>i.name); if(!its.length) return true; if(its.some(i=>i.name!=='送料' && !(Number(i.price)>0))) return true; if(!o.shipType) return true; return false; }
 let master = JSON.parse(localStorage.getItem('master')||'{"settings":{},"products":[],"ship":[]}');
 const ZONES = ['南九州','北九州','四国','中国','関西','北陸','東海','信越','関東','南東北','北東北','北海道'];
@@ -513,7 +500,6 @@ function card(o, inTrash){
     <div class="h"><div class="ht"><span class="cust">${esc(o.customer||'（注文元未入力）')}</span><span class="date">注文 ${fmt(o.orderDate)}</span></div>${th}</div>
     ${needsCheck(o)?`<div class="needchk">⚠ 要確認${o.viaLine&&!o.checked?'（LINEから自動登録）':''}${!o.shipType?'・送料未設定':''}${(o.items||[]).some(i=>i.name&&i.name!=='送料'&&!(Number(i.price)>0))?'・単価未入力':''}</div>`:''}
     <div class="items">${esc(itemsText(o))}</div>
-    ${lineStatus(o)?`<div class="meta" style="margin-top:2px">${lineStatus(o)}</div>`:''}
     <div class="meta"><span class="${late?'late':''}">納期 ${fmt(o.due)}${late?'（遅れ）':''}</span><span>担当 ${esc(o.assignee||'未定')}</span>${o.shipTo?`<span>宛先 ${esc(o.shipTo)}</span>`:''}${orderTotal(o)?`<span>${orderTotal(o)}</span>`:''}${o.fileUrl||o.fileData?`<span class="clip">📎 注文書</span>`:''}${o.deliveryUrl?`<span class="clip">📄 納品書</span>`:''}${o.invoiceUrl?`<span class="clip">🧾 請求書</span>`:''}</div>
     <div class="steps">${STATUS.map((s,i)=>`<i class="${i<=si?'done':''}"></i>`).join('')}</div>
     <div class="stline"><span class="stname">${esc(o.status)}</span>${si<4?`<button class="next" data-next="${o.id}">${STEP_LABEL[si]}</button>`:'<span class="stname">完了</span>'}</div>
@@ -561,11 +547,8 @@ async function makeInvoiceFor(list){
 }
 async function notifyLine(o){
   if(!API_URL || !o.assignee) return;
-  try{ const r=await api({action:'notify',order:o,by:me});
-    (o.lineLog=o.lineLog||[]).push(r.ok && !r.skipped ? {at:r.at||now(),kind:'notify',to:o.assignee,ok:true} : {at:now(),kind:'notify',to:o.assignee,ok:false,note:r.skipped||''});
-    delete o.ackAt; saveOrder(o);
-    toast(r.skipped ? '通知なし：'+r.skipped : `${o.assignee}さんにLINEで通知しました（送信OK）`); }
-  catch(err){ console.error(err); (o.lineLog=o.lineLog||[]).push({at:now(),kind:'notify',to:o.assignee,ok:false,note:err.message}); saveOrder(o); toast('LINE通知できませんでした：'+err.message); }
+  try{ const r=await api({action:'notify',order:o,by:me}); toast(r.skipped ? '通知なし：'+r.skipped : `${o.assignee}さんにLINEで通知しました`); }
+  catch(err){ console.error(err); toast('LINE通知できませんでした：'+err.message); }
 }
 
 // ===== 登録・編集 =====
@@ -802,14 +785,12 @@ function openDetail(id){
       <button class="ghost" id="dReplyLine" style="padding:7px 12px;font-size:13.5px">📤 返信画像をLINEで受け取る</button>
       <button class="ghost" id="dReply" style="padding:7px 12px;font-size:13.5px">📝 返信画像（この端末で）</button>
       <button class="ghost" id="dLabel" style="padding:7px 12px;font-size:13.5px">🏷 宛名ラベルPDF</button>
-      <button class="ghost" id="dSagawa" style="padding:7px 12px;font-size:13.5px">🚚 佐川CSV</button>
       ${o.invoiceUrl?`<a href="${esc(o.invoiceUrl)}" target="_blank" rel="noopener">🧾 請求書 ${esc(o.invoiceNo||'')}</a>`:''}
       ${!o.invoiceUrl&&STATUS.indexOf(o.status)>=2?`<button class="ghost" id="dInv" style="padding:7px 12px;font-size:13.5px">🧾 この注文だけ請求書</button>`:''}
     </div>
     <div class="stbox" style="--c:${c}">
       <div class="now">いまのステータス</div><div class="big">${esc(o.status)}</div>
       <div class="stbtns">${si<4?`<button class="next" data-adv="1">${STEP_LABEL[si]}</button>`:''}${si>0?`<button class="back" data-adv="-1">ひとつ戻す</button>`:''}</div>
-      ${(o.lineLog||[]).length?`<div style="margin:6px 0 4px;font-weight:600;font-size:13px">LINEのやりとり</div><div class="hist">${(o.lineLog||[]).slice().reverse().map(l=>`<div>${hm(l.at)}　${l.kind==='notify'?(l.ok?'📨 '+esc(l.to||'')+'さんへ発送依頼を送信（OK）':'📨 送信できず'+(l.note?'：'+esc(l.note):'')):l.kind==='ack'?'👀 '+esc(l.by||'')+'さんが確認（「了解」）':l.kind==='remind'?'⏰ 催促を送信（'+esc(l.to||'')+'）':l.kind==='shipped'?'✅ '+esc(l.by||'')+'さんが発送報告':esc(l.kind)}</div>`).join('')}</div>`:''}
       <div class="hist">${(o.history||[]).slice().reverse().map(h=>`<div>${new Date(h.at).toLocaleString('ja-JP',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'})}　${esc(h.by)} → ${esc(h.to)}${h.changes&&h.changes.length?`<div class="chg">　${h.changes.map(esc).join('／')}</div>`:''}</div>`).join('')||'<div>履歴なし</div>'}</div>
     </div>
     ${needsCheck(o)?`<div class="needchk" style="margin:8px 0">⚠ 要確認：${o.viaLine&&!o.checked?'LINEから自動登録された注文です。内容を確認してください':'送料または単価が未入力です'}</div>`:''}
@@ -820,10 +801,9 @@ function openDetail(id){
   const dChk=$('dChecked'); if(dChk) dChk.onclick=()=>{ o.checked=true; o.checkedBy=me; saveOrder(o); toast('確認済みにしました'); openDetail(o.id); };
   $('dReply').onclick=()=>replyImage(o);
   $('dReplyLine').onclick=async()=>{ const b=$('dReplyLine'); b.disabled=true; b.textContent='作成中…（20秒ほど）'; try{ const r=await api({action:'replyimg',order:o,by:me}); toast(r.sent?'返信画像をLINEに送りました':'作成しました'); if(!r.sent&&r.url) window.open(r.url,'_blank'); }catch(e){ toast('作成できませんでした：'+e.message); } b.disabled=false; b.textContent='📤 返信画像をLINEで受け取る'; };
-  $('dSagawa').onclick=async()=>{ const b=$('dSagawa'); b.disabled=true; b.textContent='作成中…'; try{ const r=await api({action:'sagawa',order:o}); if(r.error) throw new Error(r.error); window.open(r.url,'_blank'); toast('e飛伝Ⅲで取り込んで印刷してください'); }catch(e){ toast('作成できませんでした：'+e.message); } b.disabled=false; b.textContent='🚚 佐川CSV'; };
   $('dLabel').onclick=async()=>{ const b=$('dLabel'); b.disabled=true; b.textContent='作成中…'; try{ const r=await api({action:'label',order:o}); window.open(r.url,'_blank'); }catch(e){ toast('作成できませんでした：'+e.message); } b.disabled=false; b.textContent='🏷 宛名ラベルPDF'; };
   $('dAgain').onclick=()=>{ const c=Object.assign({},o,{id:'',orderDate:today(),due:'',status:'受注',shipDate:'',tracking:'',arrival:'',deliveryUrl:'',deliveryNo:'',invoiceUrl:'',invoiceNo:'',fileUrl:'',fileId:'',fileName:'',fileType:'',history:[],viaLine:false,checked:false,remindedAt:'',payRemindedAt:''}); $('detail').hidden=true; openForm(c); $('formTitle').textContent='同じ内容で新しく登録'; };
-  if(limited){ ['dEdit','dAgain','dDel','dDeliv','dReply','dReplyLine','dLabel','dSagawa','dInv','dChecked'].forEach(id=>{ const el=$(id); if(el) el.hidden=true; }); }
+  if(limited){ ['dEdit','dAgain','dDel','dDeliv','dReply','dReplyLine','dLabel','dInv','dChecked'].forEach(id=>{ const el=$(id); if(el) el.hidden=true; }); }
   $('dDeliv').onclick=()=>{ if(!(o.items||[]).some(i=>i.name)){ toast('商品が未入力です'); return; } $('dDeliv').disabled=true; $('dDeliv').textContent='作成中…'; makeDelivery(o,true); };
   const dInv=$('dInv'); if(dInv) dInv.onclick=async()=>{ dInv.disabled=true; dInv.textContent='作成中…'; await makeInvoiceFor([o]); openDetail(o.id); };
   $('dDel').onclick=()=>{ $('dConfirm').innerHTML=`<div class="confirm">この注文をゴミ箱に入れますか？（30日間は戻せます）<div class="btns"><button class="ghost danger" id="dYes">削除する</button><button class="ghost" id="dNo">やめる</button></div></div>`;
@@ -837,33 +817,14 @@ function renderStat(j){
   const months=Object.keys(j.months||{}).sort().slice(-6); const mx=Math.max(1,...months.map(m=>j.months[m].total));
   const bar=(label,v,max,right)=>`<div class="bar"><span>${esc(label)}</span><i style="width:${Math.round(v/max*100)}%"></i><span>${right}</span></div>`;
   const custs=Object.entries(j.byCust||{}).sort((a,b)=>b[1]-a[1]).slice(0,8); const cm=Math.max(1,...custs.map(c=>c[1]));
-  const prods=Object.entries(j.byProd||{}).sort((a,b)=>b[1].amt-a[1].amt).slice(0,8); const pm=Math.max(1,...prods.map(p=>p[1].amt));
+  const prods=Object.entries(j.byProd||{}).sort((a,b)=>b[1].amt-a[1].amt).slice(0,15); const pm=Math.max(1,...prods.map(p=>p[1].amt));
   $('statBody').innerHTML=`<div class="stat"><h4>月別の売上（税込・直近6か月）</h4>${months.map(m=>bar(m.replace('-','/'),j.months[m].total,mx,yen(j.months[m].total)+'・'+j.months[m].count+'件')).join('')||'データなし'}</div>
     <div class="stat"><h4>会社別（累計）</h4>${custs.map(([c,v])=>bar(c,v,cm,yen(v))).join('')}</div>
-    <div class="stat"><h4>商品別（累計・税抜）</h4>${prods.map(([p,v])=>bar(p,v.amt,pm,yen(v.amt)+'・'+v.qty+(v.unit||''))).join('')}</div>`;
+    <div class="stat"><h4>商品別（累計・税抜）</h4>${prods.map(([p,v])=>bar(p,v.amt,pm,yen(v.amt)+'・'+(v.qtyText||(v.qty+(v.unit||''))))).join('')}</div>`;
 }
 // ===== 月末請求 =====
 $('mPrev').onclick=()=>shiftMonth(-1); $('mNext').onclick=()=>shiftMonth(1);
-$('openInv').onclick=()=>{ if(!$('invMonth').value){ const d=new Date(); $('invMonth').value=d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0'); } renderInv(); $('inv').hidden=false; renderInvLog(); };
-async function renderInvLog(){
-  const box=$('invLog'); if(!API_URL){ box.textContent='（GAS未設定）'; return; }
-  try{
-    const j=await getJson(API_URL+'?action=invoices'); const list=j.invoices||[];
-    if(!list.length){ box.innerHTML='<div class="empty">まだ請求書はありません</div>'; return; }
-    box.innerHTML=list.map(v=>{
-      const st = v.method ? `<span style="color:var(--s3)">✅ ${esc(v.method)}${v.sentAt?' '+fmt(v.sentAt):''}${v.sentTo?' → '+esc(v.sentTo):''}</span>` : (v.draft.startsWith('作成済') ? `<span style="color:var(--s4)">✉ ${esc(v.draft)}（未送信）</span>` : `<span style="color:var(--sub)">${esc(v.draft||'未送付')}</span>`);
-      return `<div class="inv-row" style="flex-wrap:wrap"><div class="n"><b>${esc(v.customer)}</b><span>${esc(v.no)}　発行 ${fmt(v.date)}　${v.orderIds.length}件</span><span>${st}</span>${v.memo?`<span>${esc(v.memo)}</span>`:''}</div><div class="amt">${yen(v.total)}</div><div style="display:flex;gap:6px"><a class="next" style="--c:var(--s5);text-decoration:none" href="${esc(v.url)}" target="_blank" rel="noopener">PDF</a><button class="next" style="--c:var(--s3)" data-sent="${esc(v.no)}">${v.method?'送付記録を直す':'送付済にする'}</button></div></div>`;
-    }).join('');
-    box.querySelectorAll('[data-sent]').forEach(b=>b.onclick=async()=>{
-      const v=list.find(x=>x.no===b.dataset.sent);
-      const method=prompt('どうやって送りましたか？（メール／LINE／郵送／手渡し／FAX など）', v.method||'メール'); if(method===null) return;
-      const sentAt=prompt('送った日（YYYY-MM-DD）', v.sentAt||today()); if(sentAt===null) return;
-      const sentTo=prompt('送り先（メールアドレスや相手の名前）', v.sentTo||(v.draft.match(/→ (\S+)/)||[])[1]||''); if(sentTo===null) return;
-      const memo=prompt('メモ（任意）', v.memo||''); if(memo===null) return;
-      try{ const r=await api({action:'invsent',no:v.no,method,sentAt,sentTo,memo}); if(r.error) throw new Error(r.error); toast('送付記録を保存しました'); renderInvLog(); }catch(e){ toast('保存できませんでした：'+e.message); }
-    });
-  }catch(e){ box.innerHTML='<div class="empty">読み込めませんでした：'+esc(e.message)+'</div>'; }
-}
+$('openInv').onclick=()=>{ if(!$('invMonth').value){ const d=new Date(); $('invMonth').value=d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0'); } renderInv(); $('inv').hidden=false; };
 $('invMonth').addEventListener('change',renderInv); $('invAll').addEventListener('change',renderInv);
 function renderInv(){
   const ym=$('invMonth').value, all=$('invAll').checked;
